@@ -30,3 +30,6 @@ test-results/
 playwright-report/
 blob-report/
 playwright/.cache/
+
+# generated i18n drift reports
+packages/i18n/reports/

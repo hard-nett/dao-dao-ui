@@ -44,3 +44,14 @@ Use `--fail-on-drift` to exit non-zero when any selected locale has missing or
 extra keys. Keys present in the locale but absent from English are reported as
 extra/stale, and keys whose value is still identical to English are counted
 separately.
+
+To write clear per-locale Markdown reports listing every missing key with its
+English definition (plus extra and still-English keys):
+
+```bash
+pnpm i18n check-drift --locales es,fr,it,ko,pl,uk,zh,zh-tw \
+  --reports-dir packages/i18n/reports --markdown --output packages/i18n/reports/summary.md
+```
+
+The reports directory is gitignored so generated translation checklists do not
+bloat the repository.

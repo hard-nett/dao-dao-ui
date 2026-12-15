@@ -27,6 +27,7 @@ Options:
   --json                  Print machine-readable JSON
   --markdown              Print a Markdown table
   --output <path>         Write the report to a file
+  --reports-dir <dir>     Write per-locale Markdown reports with definitions
   --quiet                 Suppress stdout when --output is used
   --fail-on-drift         Exit 1 if any selected locale has missing/extra keys
   --help                  Show this help
@@ -45,6 +46,9 @@ const onlyLocales = (flagValue('--locales') || '')
   .map((locale) => locale.trim())
   .filter(Boolean)
 const outputPath = flagValue('--output')
+const reportsDir = flagValue('--reports-dir')
+  ? path.resolve(flagValue('--reports-dir'))
+  : undefined
 const jsonOutput = hasFlag('--json')
 const markdownOutput = hasFlag('--markdown')
 const quiet = hasFlag('--quiet')
@@ -97,13 +101,109 @@ const readLocale = (locale) =>
     ),
   )
 
+const formatValue = (value) => JSON.stringify(value)
+
+const groupByTopLevel = (keys) => {
+  const groups = new Map()
+  for (const key of keys) {
+    const top = key.split('.')[0]
+    const group = groups.get(top) || []
+    group.push(key)
+    groups.set(top, group)
+  }
+  return groups
+}
+
+const renderDefinitionSections = (heading, keys, describe) => {
+  if (keys.length === 0) return [`## ${heading} (0)`, '']
+  const lines = [`## ${heading} (${keys.length})`, '']
+  for (const [top, group] of [...groupByTopLevel(keys).entries()].sort(
+    ([left], [right]) => left.localeCompare(right),
+  )) {
+    lines.push(`### ${top} (${group.length})`, '')
+    for (const key of group) {
+      lines.push(`- \`${key}\` — ${describe(key)}`)
+    }
+    lines.push('')
+  }
+  return lines
+}
+
+const renderLocaleReport = ({ locale, result, sourceEntries, localeEntries }) => {
+  const lines = [
+    `# Locale drift report: \`${locale}\``,
+    '',
+    `Source locale: \`${sourceLocale}\` (${sourceEntries.size} leaf keys).`,
+    `Locale: \`${locale}\` (${localeEntries.size} leaf keys).`,
+    '',
+    `- Missing keys: **${result.missingCount}**`,
+    `- Extra keys (not in \`${sourceLocale}\`): **${result.extraCount}**`,
+    `- Same value as \`${sourceLocale}\`: **${result.sameAsEnglishCount}**`,
+    '',
+  ]
+
+  lines.push(
+    ...renderDefinitionSections(
+      `Missing keys`,
+      result.missingKeys,
+      (key) => `${sourceLocale}: ${formatValue(sourceEntries.get(key))}`,
+    ),
+  )
+  lines.push(
+    ...renderDefinitionSections(
+      `Same value as ${sourceLocale}`,
+      result.sameAsEnglishKeys,
+      (key) => `${locale}: ${formatValue(localeEntries.get(key))}`,
+    ),
+  )
+  lines.push(
+    ...renderDefinitionSections(
+      `Extra keys (not in ${sourceLocale})`,
+      result.extraKeys,
+      (key) => `${locale}: ${formatValue(localeEntries.get(key))}`,
+    ),
+  )
+  return `${lines.join('\n').trimEnd()}\n`
+}
+
+const writeReports = () => {
+  if (!reportsDir) return
+  fs.mkdirSync(reportsDir, { recursive: true })
+  const indexLines = [
+    `# Locale drift reports`,
+    '',
+    `Source locale: \`${sourceLocale}\` (${sourceEntries.size} leaf keys).`,
+    '',
+    '| Locale | Keys | Missing | Extra | Same as English | Report |',
+    '| --- | ---: | ---: | ---: | ---: | --- |',
+  ]
+  for (const locale of selectedLocales) {
+    const result = results[locale]
+    const localeEntries = localeEntryCache.get(locale)
+    fs.writeFileSync(
+      path.join(reportsDir, `${locale}.md`),
+      renderLocaleReport({ locale, result, sourceEntries, localeEntries }),
+    )
+    indexLines.push(
+      `| ${locale} | ${result.keys} | ${result.missingCount} | ${result.extraCount} | ${result.sameAsEnglishCount} | [${locale}.md](./${locale}.md) |`,
+    )
+  }
+  indexLines.push('')
+  fs.writeFileSync(path.join(reportsDir, 'index.md'), indexLines.join('\n'))
+  console.error(
+    `Wrote ${selectedLocales.length} locale drift reports to ${reportsDir}`,
+  )
+}
+
 const sourceEntries = readLocale(sourceLocale)
 const sourceKeys = [...sourceEntries.keys()]
+const localeEntryCache = new Map()
 
 const results = {}
 let driftLocales = 0
 for (const locale of selectedLocales) {
   const localeEntries = readLocale(locale)
+  localeEntryCache.set(locale, localeEntries)
   const missing = sourceKeys
     .filter((key) => !localeEntries.has(key))
     .sort()
@@ -133,11 +233,13 @@ for (const locale of selectedLocales) {
     extraCount: extra.length,
     sameAsEnglishCount: sameAsEnglish.length,
     missingByTopLevel,
-    ...(shouldIncludeKeys
+    ...(shouldIncludeKeys || reportsDir
       ? { missingKeys: missing, extraKeys: extra, sameAsEnglishKeys: sameAsEnglish }
       : {}),
   }
 }
+
+writeReports()
 
 let output
 if (jsonOutput) {
